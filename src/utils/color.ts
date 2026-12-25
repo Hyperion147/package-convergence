@@ -1,58 +1,79 @@
-import { converter, Oklch, formatHex } from 'culori';
-import { OklchColor } from '../types';
+import { clampChroma, converter, formatHex } from "culori";
+import type { Oklch } from "culori";
+import { OklchColor } from "../types";
 
-const oklchToCulori = (color: OklchColor): Oklch => ({
-  mode: 'oklch',
+const toOklch = converter("oklch");
+const toRgb = converter("rgb");
+
+export interface RgbChannels {
+  r: number;
+  g: number;
+  b: number;
+}
+
+const toCulori = (color: OklchColor): Oklch => ({
+  mode: "oklch",
   l: color.l,
   c: color.c,
-  h: color.h
+  h: color.h,
 });
 
-const culoriToOklch = (color: Oklch): OklchColor => ({
-  l: color.l || 0,
-  c: color.c || 0,
-  h: color.h || 0
-});
-
-const toOklch = converter('oklch');
-
-export const convertOklchToHex = (color: OklchColor): string => {
-  return formatHex(oklchToCulori(color));
+const fromCulori = (color: Oklch): OklchColor => {
+  // Conversion rounding can put white slightly above 1.
+  const result: OklchColor = { l: Math.min(color.l || 0, 1), c: color.c || 0, h: color.h || 0 };
+  if (color.alpha !== undefined && color.alpha < 1) {
+    result.a = color.alpha;
+  }
+  return result;
 };
 
+const clampChannel = (value: number) => Math.min(1, Math.max(0, value));
+
+/** Converts to sRGB channels in the 0-1 range, clipping out-of-gamut values. Ignores alpha. */
+export const convertOklchToRgb = (color: OklchColor): RgbChannels => {
+  const { r, g, b } = toRgb(toCulori(color));
+  return { r: clampChannel(r), g: clampChannel(g), b: clampChannel(b) };
+};
+
+/** Converts to a six-digit hex string. Ignores alpha. */
+export const convertOklchToHex = (color: OklchColor): string => formatHex(toCulori(color));
+
+/** Converts a hex string to OKLCH. Invalid input yields black. */
 export const convertHexToOklch = (hex: string): OklchColor => {
-  const oklch = toOklch(hex);
-  if (!oklch) {
-    // Fallback if invalid hex
-    return { l: 0, c: 0, h: 0 };
-  }
-  return culoriToOklch(oklch);
+  const parsed = toOklch(hex);
+  return parsed ? fromCulori(parsed) : { l: 0, c: 0, h: 0 };
 };
 
-export const parseCssColor = (str: string): OklchColor | null => {
-  if (!str) return null;
-  const trimmed = str.trim();
-  
-  // Try direct parsing
-  let parsed = toOklch(trimmed);
-  
-  // If failed, it might be a raw value list used in Tailwind variables like "210 40% 98%" (hsl) or similar
-  if (!parsed) {
-    // heuristic: check if it looks like raw numbers
-    if (/^[\d\.]+(\%|deg)?(\s+[\d\.]+(\%|deg)?){2,}(\s*\/\s*[\d\.]+%?)?$/.test(trimmed)) {
-       // Try wrapping in hsl() as a common fallback for shadcn-like vars
-       parsed = toOklch(`hsl(${trimmed})`);
-       
-       // If that failed, try oklch()
-       if (!parsed) {
-         parsed = toOklch(`oklch(${trimmed})`);
-       }
-    }
+/** Lowers chroma until the color is displayable in sRGB. */
+export const clampToSrgb = (color: OklchColor): OklchColor => {
+  const clamped = fromCulori(clampChroma(toCulori(color), "oklch"));
+  return { ...color, l: clamped.l, c: clamped.c };
+};
+
+/** Formats a color as a CSS `oklch()` value, including alpha when it is translucent. */
+export const formatOklch = (color: OklchColor, precision = 4): string => {
+  const alpha = color.a !== undefined && color.a < 1 ? ` / ${Number(color.a.toFixed(4))}` : "";
+  return `oklch(${color.l.toFixed(precision)} ${color.c.toFixed(precision)} ${color.h.toFixed(Math.min(precision, 3))}${alpha})`;
+};
+
+const RAW_CHANNELS = /^[\d.]+(%|deg)?(\s+[\d.]+(%|deg)?){2}(\s*\/\s*[\d.]+%?)?$/;
+const RAW_HSL_CHANNELS = /^[\d.]+(deg)?\s+[\d.]+%\s+[\d.]+%/;
+
+/**
+ * Parses any CSS color. Also accepts bare channel lists such as `210 40% 98%`
+ * (HSL, used by older shadcn themes) and `0.6 0.1 250` (OKLCH).
+ */
+export const parseCssColor = (value: string): OklchColor | null => {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    return null;
   }
 
-  if (parsed) {
-    return culoriToOklch(parsed);
+  let source = trimmed;
+  if (RAW_CHANNELS.test(trimmed)) {
+    source = `${RAW_HSL_CHANNELS.test(trimmed) ? "hsl" : "oklch"}(${trimmed})`;
   }
 
-  return null;
+  const parsed = toOklch(source);
+  return parsed ? fromCulori(parsed) : null;
 };
