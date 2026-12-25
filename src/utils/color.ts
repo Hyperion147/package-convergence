@@ -2,6 +2,9 @@ import { clampChroma, converter, formatHex } from "culori";
 import type { Oklch } from "culori";
 import { OklchColor } from "../types";
 
+/** Below this, a color is grey to within rounding. */
+const GREY_CHROMA = 0.0005;
+
 const toOklch = converter("oklch");
 const toRgb = converter("rgb");
 
@@ -21,6 +24,11 @@ const toCulori = (color: OklchColor): Oklch => ({
 const fromCulori = (color: Oklch): OklchColor => {
   // Conversion rounding can put white slightly above 1.
   const result: OklchColor = { l: Math.min(color.l || 0, 1), c: color.c || 0, h: color.h || 0 };
+  // Greys have no hue. CSS tools that convert color spaces leave an arbitrary one behind.
+  if (result.c < GREY_CHROMA) {
+    result.c = 0;
+    result.h = 0;
+  }
   if (color.alpha !== undefined && color.alpha < 1) {
     result.a = color.alpha;
   }
@@ -47,7 +55,7 @@ export const convertHexToOklch = (hex: string): OklchColor => {
 /** Lowers chroma until the color is displayable in sRGB. */
 export const clampToSrgb = (color: OklchColor): OklchColor => {
   const clamped = fromCulori(clampChroma(toCulori(color), "oklch"));
-  return { ...color, l: clamped.l, c: clamped.c };
+  return { ...color, l: clamped.l, c: clamped.c, h: clamped.c === 0 ? 0 : color.h };
 };
 
 /** Formats a color as a CSS `oklch()` value, including alpha when it is translucent. */

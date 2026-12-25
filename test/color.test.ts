@@ -12,6 +12,11 @@ describe("parseCssColor", () => {
     expect(convertOklchToHex(parseCssColor("0 100% 50%")!)).toBe("#ff0000");
   });
 
+  it("drops the stray hue from converted greys", () => {
+    expect(parseCssColor("lab(2.75381% 0 0)")).toMatchObject({ c: 0, h: 0 });
+    expect(parseCssColor("oklch(0.96 0.00001 129.6)")).toEqual({ l: 0.96, c: 0, h: 0 });
+  });
+
   it("rejects text that is not a color", () => {
     expect(parseCssColor("")).toBeNull();
     expect(parseCssColor("oklch(0.5 0.1")).toBeNull();
