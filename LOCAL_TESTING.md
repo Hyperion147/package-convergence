@@ -16,7 +16,7 @@ npm install -g yalc
 From the library repo:
 
 ```bash
-cd X:\webdev\package-convergence
+cd path/to/package-convergence
 npm install
 npm run build
 yalc publish
@@ -25,25 +25,25 @@ yalc publish
 When you make changes later, republish with:
 
 ```bash
-cd X:\webdev\package-convergence
+cd path/to/package-convergence
 npm run build
 yalc publish --push
 ```
 
 ## 2. Create the test app
 
-From `X:\webdev`:
+From the folder that should hold the test app:
 
 ```bash
 npx create-next-app@latest test-convergence --ts --eslint --app --src-dir --import-alias "@/*"
-cd X:\webdev\test-convergence
+cd path/to/test-convergence
 ```
 
 Choose the options you like. For local package testing, the defaults are fine.
 
 ## 3. Install shadcn/ui in the test app
 
-Inside `X:\webdev\test-convergence`:
+Inside `path/to/test-convergence`:
 
 ```bash
 npx shadcn@latest init
@@ -57,7 +57,7 @@ npx shadcn@latest add button card input badge
 
 ## 4. Add the local package with yalc
 
-Inside `X:\webdev\test-convergence`:
+Inside `path/to/test-convergence`:
 
 ```bash
 yalc add convergence-ui
@@ -196,7 +196,7 @@ http://localhost:3000
 Library repo:
 
 ```bash
-cd X:\webdev\package-convergence
+cd path/to/package-convergence
 npm run build
 yalc publish --push
 ```
@@ -204,7 +204,7 @@ yalc publish --push
 Test app repo:
 
 ```bash
-cd X:\webdev\test-convergence
+cd path/to/test-convergence
 yalc update convergence-ui
 npm install
 ```
@@ -215,11 +215,11 @@ If the app is already running, Next.js usually picks up the updated package afte
 
 - Floating Convergence trigger appears
 - Opening the panel shows the bento-style editor drawer
-- Color edits update the test app immediately
+- Color edits update the test app immediately, in light and dark mode
 - Import accepts existing CSS variables
 - Saved workspaces persist in the browser
 - shadcn surfaces respond to radius, border, and shadow changes
-- Copy export produces usable Tailwind v4 or JSON output
+- Copy export produces usable output in each format
 - Accessibility scores change when contrast changes
 
 ## Useful cleanup commands

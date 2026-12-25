@@ -1,16 +1,18 @@
-# Convergence UI 2.0
+# Convergence UI
 
-Convergence UI 2.0 is a headless OKLCH theme engine with a React editor for semantic design tokens. It is built for teams shipping CSS-variable themes in Tailwind v4 and modern React apps.
+Convergence UI is a headless OKLCH theme engine with a React editor for semantic design tokens. It is built for teams shipping CSS-variable themes in Tailwind v4 and modern React apps.
 
 ## What it does
 
 - Typed `ThemeDefinition` model for light and dark themes
-- Headless engine for reading, updating, validating, importing, and exporting theme tokens
-- Floating React editor for live token editing, presets, saved workspaces, and accessibility QA
-- CSS import support for `:root`, `.dark`, and Tailwind-style token variables
-- Export support for Tailwind v4 and JSON in the editor
-- SSR-friendly `<ConvergenceThemeStyle />` helper for Next.js and other React SSR setups
-- Per-component theme overrides through `data-convergence-component`
+- Headless engine for reading, updating, validating, importing, and exporting tokens
+- Floating React editor with light and dark editing, presets, undo, and saved workspaces
+- Full light and dark themes generated from one brand color, with AA contrast
+- Contrast scoring, plus automatic fixes for failing text colors
+- CSS import that handles `:root`, `.dark`, `@theme`, `var()` references, and alpha
+- Export to Tailwind v4, CSS variables, shadcn/ui, design tokens, and JSON
+- Per-component overrides through `data-convergence-component`
+- A server-safe `convergence-ui/core` entry for SSR and build scripts
 
 ## Installation
 
@@ -35,6 +37,25 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 }
 ```
 
+On mount, the editor adopts the light and dark variables already on the page. Its Light and Dark buttons switch the `dark` class on `<html>`, and it follows changes your own theme switch makes there.
+
+#### Editor props
+
+| Prop | Default | Purpose |
+| --- | --- | --- |
+| `initialDefinition` | built-in theme | Starting theme. Read once, on mount. |
+| `initialConfig` | none | Starting light theme only. Ignored if `initialDefinition` is set. |
+| `syncStart` | `true` | Adopt the theme variables already on the page. |
+| `onChange` | none | Called with the full definition after every edit, undo, and redo. |
+| `selectors` | `:root`, `.dark` | Where variables are written, e.g. `{ dark: '[data-theme="dark"]' }`. |
+| `defaultOpen` | `false` | Start with the editor open. |
+| `side` | `"right"` | Side of the screen for the button and panel. |
+| `bridgeStyles` | `true` | Make host fonts, borders, and radii follow the tokens, using `!important` rules. |
+| `loadFonts` | `true` | Load the selected fonts from Google Fonts. |
+| `className` | none | Class for the button and the panel overlay. |
+
+Shortcuts while open: `Esc` closes, `Ctrl/Cmd+Z` undoes, `Ctrl/Cmd+Shift+Z` redoes.
+
 ### Use the engine directly
 
 ```ts
@@ -42,7 +63,7 @@ import {
   ConvergenceEngine,
   DEFAULT_THEME_DEFINITION,
   scoreThemeAccessibility,
-} from "convergence-ui";
+} from "convergence-ui/core";
 
 const engine = new ConvergenceEngine(DEFAULT_THEME_DEFINITION, {
   autoApply: false,
@@ -50,6 +71,8 @@ const engine = new ConvergenceEngine(DEFAULT_THEME_DEFINITION, {
 
 engine.setOklch("primary", { l: 0.64, c: 0.18, h: 262 }, { mode: "light" });
 engine.setTypography({ fontSans: "Inter, sans-serif" });
+
+const unsubscribe = engine.subscribe((definition) => console.log(definition));
 
 const tailwindTheme = engine.export("tailwind-v4");
 const jsonTheme = engine.export("json");
@@ -62,7 +85,7 @@ const report = scoreThemeAccessibility(engine.getDefinition().themes.light);
 import {
   ConvergenceThemeStyle,
   DEFAULT_THEME_DEFINITION,
-} from "convergence-ui";
+} from "convergence-ui/core";
 
 export default function RootLayout({
   children,
@@ -80,7 +103,54 @@ export default function RootLayout({
 }
 ```
 
+Import from `convergence-ui/core` in server components. The main entry is marked `"use client"`, so its values are not readable on the server.
+
+## Presets
+
+Ten presets ship with matching light and dark themes. Pick one in the editor's Themes tab, or use `THEME_PRESETS` in code. All of them meet AA contrast.
+
+| Preset | Look |
+| --- | --- |
+| Default | Neutral black and white |
+| Cold | Glacier blue over deep navy |
+| Warm | Peach and baked terracotta |
+| Verdant | Fresh leaf and forest floor |
+| Tidepool | Deep teal against wet sand |
+| Afterglow | Burnt orange on cloud white |
+| Flat White | Espresso, cocoa, and steamed milk |
+| Velvet Rose | Dusty rose with plum shadows |
+| Wisteria | Hazy violet at blue hour |
+| Voltage | Graphite with a jolt of lime |
+
+```ts
+import { DEFAULT_THEME_DEFINITION, THEME_PRESETS } from "convergence-ui/core";
+
+const { themes, shadows } = THEME_PRESETS.find(({ id }) => id === "tidepool")!;
+const definition = { ...DEFAULT_THEME_DEFINITION, themes, shadows };
+```
+
+The older `PRESETS` and `PRESET_SHADOWS` exports still work. They hold single palettes rather than pairs.
+
+## Generate a theme
+
+```ts
+import {
+  ConvergenceEngine,
+  DEFAULT_THEME_DEFINITION,
+  convertHexToOklch,
+  generateTheme,
+} from "convergence-ui/core";
+
+const themes = generateTheme(convertHexToOklch("#3b82f6"), {
+  harmony: "triadic", // or "monochromatic", "analogous", "complementary"
+});
+
+const engine = new ConvergenceEngine({ ...DEFAULT_THEME_DEFINITION, themes });
+```
+
 ## Theme shape
+
+Colors are `{ l, c, h, a? }`. Leave out `a` for opaque colors.
 
 ```ts
 import type { ThemeDefinition } from "convergence-ui";
@@ -117,35 +187,37 @@ const theme: ThemeDefinition = {
 
 ## Import and export
 
-The editor currently exposes two export targets:
-
-- `tailwind-v4`
-- `json`
-
-The headless engine still supports the full export registry:
+| Format | Output |
+| --- | --- |
+| `tailwind-v4` | CSS variables plus a `@theme inline` block |
+| `css`, `shadcn` | CSS variables |
+| `shadcn-registry` | A `registry:theme` item for `npx shadcn add ./theme.json` |
+| `design-tokens` | Design Tokens Community Group JSON, without shadows or component overrides |
+| `json` | The full theme definition, which can be imported again |
 
 ```ts
-import { ConvergenceEngine, DEFAULT_THEME_DEFINITION } from "convergence-ui";
-
-const engine = new ConvergenceEngine(DEFAULT_THEME_DEFINITION, {
-  autoApply: false,
-});
-
-engine.export("css");
-engine.export("tailwind-v4");
-engine.export("json");
-engine.export("shadcn");
+engine.export("tailwind-v4", { includeComments: true });
+engine.export("css", { minify: true });
 ```
 
-You can import existing CSS variables into the engine:
+Register your own format and it also appears in the editor:
 
 ```ts
-import { ConvergenceEngine, DEFAULT_THEME_DEFINITION } from "convergence-ui";
+import { convertOklchToHex, defaultExportRegistry } from "convergence-ui";
 
-const engine = new ConvergenceEngine(DEFAULT_THEME_DEFINITION, {
-  autoApply: false,
+defaultExportRegistry.register({
+  id: "hex",
+  label: "Hex list",
+  export: ({ themes }) =>
+    Object.entries(themes.light)
+      .map(([key, color]) => `${key}: ${convertOklchToHex(color)}`)
+      .join("\n"),
 });
+```
 
+Import existing CSS variables. Tokens the source does not define keep their current values:
+
+```ts
 engine.import(`
   :root {
     --background: oklch(0.98 0 0);
@@ -157,11 +229,13 @@ engine.import(`
     --foreground: oklch(0.96 0 0);
   }
 `);
+
+engine.import(jsonSource, "json"); // or "auto" to detect the format
 ```
 
 ## Component overrides
 
-Convergence can scope token overrides to individual components:
+Convergence can scope token overrides to individual components. Pick a component under Scope in the editor, or call `engine.setOklch(key, color, { mode, component })`:
 
 ```html
 <button data-convergence-component="button">Save</button>
@@ -180,36 +254,27 @@ const attrs = createComponentThemeAttributes("button");
 ```ts
 import {
   DEFAULT_THEME_DEFINITION,
+  fixThemeContrast,
   scoreThemeAccessibility,
   validateThemeDefinition,
-} from "convergence-ui";
+} from "convergence-ui/core";
 
 const validation = validateThemeDefinition(DEFAULT_THEME_DEFINITION);
 const report = scoreThemeAccessibility(DEFAULT_THEME_DEFINITION.themes.light);
+const readable = fixThemeContrast(DEFAULT_THEME_DEFINITION.themes.light);
 ```
 
-Validation checks theme structure and token shapes. Accessibility scoring reports contrast results for the main semantic foreground/background pairs.
+Validation checks theme structure and token shapes. Accessibility scoring reports contrast results for the main semantic foreground/background pairs. `fixThemeContrast` changes only the text colors that fail.
 
-## Public API highlights
+## Development
 
-- `ConvergenceEngine`
-- `Convergence`
-- `ConvergenceThemeStyle`
-- `DEFAULT_THEME_DEFINITION`
-- `PRESETS`
-- `validateThemeDefinition`
-- `scoreThemeAccessibility`
-- `defaultExportRegistry`
-- `createThemeCss`
-- `createComponentThemeAttributes`
+```bash
+npm install
+npm run check   # typecheck and tests
+npm run build
+```
 
-## Notes
-
-- The editor is a client component.
-- The engine can run without the editor in build-time or server-side flows.
-- The editor includes local saved workspaces, undo/redo history, and hidden-scrollbar contained scrolling.
-- Fonts are loaded lazily in the editor when supported Google Fonts are selected.
-- Local `yalc` testing steps live in [LOCAL_TESTING.md](X:\webdev\package-convergence\LOCAL_TESTING.md).
+To try a local build in a real app, see [LOCAL_TESTING.md](./LOCAL_TESTING.md).
 
 ## License
 
