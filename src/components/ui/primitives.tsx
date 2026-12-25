@@ -102,7 +102,7 @@ export const Button = forwardRef<
     variant?: ButtonVariant;
     size?: ButtonSize;
   }
->(({ className, variant = "default", size = "default", style, disabled, ...props }, ref) => {
+>(({ className, variant = "default", size = "default", type = "button", style, disabled, ...props }, ref) => {
   const variantStyles: Record<ButtonVariant, React.CSSProperties> = {
     default: {
       backgroundColor: "#fafafa",
@@ -147,6 +147,7 @@ export const Button = forwardRef<
   return (
     <button
       ref={ref}
+      type={type}
       className={className}
       style={mergeStyles(
         {

@@ -1,12 +1,12 @@
-import { defineConfig } from 'tsup';
+import { defineConfig } from "tsup";
 
 export default defineConfig({
-  entry: ['src/index.ts'],
-  format: ['cjs', 'esm'],
+  // `core` has no "use client" directive, so it also works in server components.
+  entry: { index: "src/index.ts", core: "src/core/index.ts" },
+  format: ["cjs", "esm"],
   dts: true,
-  splitting: false,
   sourcemap: true,
   clean: true,
-  target: 'es2022',
+  target: "es2022",
   minify: true,
 });

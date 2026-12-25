@@ -1,72 +1,110 @@
-import { converter } from "culori";
-import {
-  AccessibilityReport,
-  OklchColor,
-  ThemeConfig,
-  ThemePairContrastResult,
-} from "../types";
+import { AccessibilityReport, OklchColor, ThemeConfig, ThemePairContrastResult } from "../types";
+import { RgbChannels, clampToSrgb, convertOklchToRgb } from "../utils/color";
 import { CONTRAST_PAIRS } from "./constants";
 
-type RgbColor = {
-  r?: number;
-  g?: number;
-  b?: number;
+export const AA_CONTRAST = 4.5;
+export const AAA_CONTRAST = 7;
+
+const WHITE: OklchColor = { l: 1, c: 0, h: 0 };
+const BLACK: OklchColor = { l: 0, c: 0, h: 0 };
+const LIGHTNESS_STEP = 0.005;
+
+const channelToLinear = (channel: number): number =>
+  channel <= 0.04045 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4);
+
+const relativeLuminance = ({ r, g, b }: RgbChannels): number =>
+  0.2126 * channelToLinear(r) + 0.7152 * channelToLinear(g) + 0.0722 * channelToLinear(b);
+
+const composite = (color: OklchColor, backdrop: RgbChannels): RgbChannels => {
+  const top = convertOklchToRgb(color);
+  const alpha = color.a ?? 1;
+  const mix = (over: number, under: number) => over * alpha + under * (1 - alpha);
+  return {
+    r: mix(top.r, backdrop.r),
+    g: mix(top.g, backdrop.g),
+    b: mix(top.b, backdrop.b),
+  };
 };
 
-const toRgb = converter("rgb");
+/**
+ * WCAG 2 contrast ratio. Translucent colors are composited first: the
+ * foreground over the background, and the background over `backdrop`.
+ */
+export const getContrastRatio = (
+  foreground: OklchColor,
+  background: OklchColor,
+  backdrop: OklchColor = WHITE,
+): number => {
+  const surface = composite(background, convertOklchToRgb(backdrop));
+  const fg = relativeLuminance(composite(foreground, surface));
+  const bg = relativeLuminance(surface);
+  return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+};
 
-const channelToLinear = (channel: number): number => {
-  if (channel <= 0.03928) {
-    return channel / 12.92;
+/**
+ * Returns the foreground color closest in lightness to the original that
+ * reaches `target` contrast, keeping its hue. If no lightness reaches the
+ * target, returns whichever of black or white contrasts most.
+ */
+export const ensureContrast = (
+  foreground: OklchColor,
+  background: OklchColor,
+  target = AA_CONTRAST,
+  backdrop?: OklchColor,
+): OklchColor => {
+  const ratioOf = (color: OklchColor) => getContrastRatio(color, background, backdrop);
+  if (ratioOf(foreground) >= target) {
+    return foreground;
   }
 
-  return Math.pow((channel + 0.055) / 1.055, 2.4);
-};
-
-const relativeLuminance = (color: OklchColor): number => {
-  const rgb = toRgb({ mode: "oklch", ...color }) as RgbColor | undefined;
-  if (!rgb || rgb.r == null || rgb.g == null || rgb.b == null) {
-    return 0;
+  const opaque: OklchColor = { l: foreground.l, c: foreground.c, h: foreground.h };
+  for (let offset = 0; offset <= 1; offset += LIGHTNESS_STEP) {
+    for (const l of [opaque.l - offset, opaque.l + offset]) {
+      if (l < 0 || l > 1) {
+        continue;
+      }
+      const candidate = clampToSrgb({ ...opaque, l: Number(l.toFixed(4)) });
+      candidate.c = Number(candidate.c.toFixed(4));
+      if (ratioOf(candidate) >= target) {
+        return candidate;
+      }
+    }
   }
 
-  const r = channelToLinear(rgb.r);
-  const g = channelToLinear(rgb.g);
-  const b = channelToLinear(rgb.b);
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return ratioOf(WHITE) >= ratioOf(BLACK) ? { ...WHITE } : { ...BLACK };
 };
 
-export const getContrastRatio = (foreground: OklchColor, background: OklchColor): number => {
-  const fg = relativeLuminance(foreground);
-  const bg = relativeLuminance(background);
-  const lighter = Math.max(fg, bg);
-  const darker = Math.min(fg, bg);
-  return (lighter + 0.05) / (darker + 0.05);
+/** Adjusts only the failing foreground tokens so every checked pair reaches `target`. */
+export const fixThemeContrast = (theme: ThemeConfig, target = AA_CONTRAST): ThemeConfig => {
+  const next = { ...theme };
+  for (const [backgroundKey, foregroundKey] of CONTRAST_PAIRS) {
+    next[foregroundKey] = ensureContrast(
+      next[foregroundKey],
+      next[backgroundKey],
+      target,
+      next.background,
+    );
+  }
+  return next;
 };
 
 export const scoreThemeAccessibility = (theme: ThemeConfig): AccessibilityReport => {
   const pairs: ThemePairContrastResult[] = CONTRAST_PAIRS.map(([backgroundKey, foregroundKey]) => {
-    const ratio = getContrastRatio(theme[foregroundKey], theme[backgroundKey]);
+    const ratio = getContrastRatio(theme[foregroundKey], theme[backgroundKey], theme.background);
     return {
       pair: `${foregroundKey} on ${backgroundKey}`,
       ratio,
-      passesAA: ratio >= 4.5,
-      passesAAA: ratio >= 7,
+      passesAA: ratio >= AA_CONTRAST,
+      passesAAA: ratio >= AAA_CONTRAST,
     };
   });
-
-  const minimumContrast = pairs.reduce(
-    (minimum, pair) => Math.min(minimum, pair.ratio),
-    Number.POSITIVE_INFINITY,
-  );
   const passingPairs = pairs.filter((pair) => pair.passesAA).length;
-  const failingPairs = pairs.length - passingPairs;
-  const overallScore = Math.round((passingPairs / pairs.length) * 100);
 
   return {
-    overallScore,
+    overallScore: Math.round((passingPairs / pairs.length) * 100),
     passingPairs,
-    failingPairs,
-    minimumContrast: Number.isFinite(minimumContrast) ? minimumContrast : 0,
+    failingPairs: pairs.length - passingPairs,
+    minimumContrast: Math.min(...pairs.map((pair) => pair.ratio)),
     pairs,
   };
 };

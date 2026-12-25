@@ -1,7 +1,12 @@
 export interface OklchColor {
+  /** Lightness, 0 to 1. */
   l: number;
+  /** Chroma, 0 and up. */
   c: number;
+  /** Hue in degrees. */
   h: number;
+  /** Alpha, 0 to 1. Omitted means opaque. */
+  a?: number;
 }
 
 export interface ThemeConfig {
@@ -125,20 +130,33 @@ export interface AccessibilityReport {
   pairs: ThemePairContrastResult[];
 }
 
-export type ConvergenceExportFormat = "css" | "tailwind-v4" | "json" | "shadcn";
+export type ConvergenceExportFormat =
+  | "css"
+  | "tailwind-v4"
+  | "json"
+  | "shadcn"
+  | "shadcn-registry"
+  | "design-tokens";
+
+export type ThemeSelectors = Record<ThemeMode, string>;
 
 export interface ExportOptions {
   minify?: boolean;
+  /** Emit the `@theme inline` block in the Tailwind v4 export. Default: true. */
   includeThemeInline?: boolean;
+  /** Prefix CSS exports with a comment naming the theme. Default: false. */
   includeComments?: boolean;
 }
 
 export interface ImportOptions {
+  /** Supplies every token the source does not define. */
   baseDefinition?: ThemeDefinition;
+  /** Extra selectors to recognise as the light and dark theme roots. */
+  selectors?: Partial<ThemeSelectors>;
 }
 
 export interface ThemeExporter {
-  id: ConvergenceExportFormat | string;
+  id: string;
   label: string;
   export: (definition: ThemeDefinition, options?: ExportOptions) => string;
 }
@@ -152,7 +170,7 @@ export interface ThemeImporter {
 export interface EngineOptions {
   autoApply?: boolean;
   strictValidation?: boolean;
-  selectors?: Partial<Record<ThemeMode, string>>;
+  selectors?: Partial<ThemeSelectors>;
 }
 
 export interface SetColorOptions {
