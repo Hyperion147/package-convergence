@@ -31,7 +31,7 @@ import {
 import { DEFAULT_THEME_DEFINITION, PRESETS, PRESET_SHADOWS } from "../defaults";
 import { ConvergenceEngine } from "../core/engine";
 import { scoreThemeAccessibility } from "../core/accessibility";
-import { importThemeDefinition } from "../core/exporters";
+import { importThemeDefinition } from "../core/importers";
 import { SHADOW_KEYS } from "../core/constants";
 import { convertHexToOklch, convertOklchToHex } from "../utils/color";
 import { ConvergenceMark } from "./ConvergenceMark";

@@ -1,149 +1,253 @@
 import {
+  ComponentThemeOverride,
   ExportOptions,
   LayoutConfig,
-  OklchColor,
   PartialThemeConfig,
   ShadowConfig,
   ThemeConfig,
   ThemeDefinition,
   ThemeExporter,
-  ThemeImporter,
+  ThemeKey,
   ThemeMode,
+  ThemeSelectors,
   TypographyConfig,
 } from "../types";
+import { convertOklchToHex, formatOklch } from "../utils/color";
 import { SHADOW_KEYS, THEME_KEYS } from "./constants";
-import { DEFAULT_THEME_DEFINITION } from "../defaults";
-import { assertThemeDefinition, mergeThemeConfig } from "./schema";
-import { parseCssColor } from "../utils/color";
+import { mergeThemeConfig } from "./schema";
 
-const DEFAULT_SELECTORS: Record<ThemeMode, string> = {
+export const DEFAULT_SELECTORS: ThemeSelectors = {
   light: ":root",
   dark: ".dark",
 };
 
-const serializeColor = (color: OklchColor, precision = 4) =>
-  `oklch(${color.l.toFixed(precision)} ${color.c.toFixed(precision)} ${color.h.toFixed(3)})`;
+/** `[name, value]` pairs, without the leading `--`. */
+type Variables = Array<[name: string, value: string]>;
 
-const indent = (value: string, minify?: boolean) =>
-  minify ? value : value.split("\n").map((line) => (line ? `  ${line}` : line)).join("\n");
+/** Theme files can come from users, so stop values from ending their declaration or the style tag. */
+const sanitizeValue = (value: string) => value.replace(/[{};<]/g, "");
 
-const block = (selector: string, lines: string[], minify?: boolean) => {
-  const body = lines.join(minify ? "" : "\n");
-  if (minify) {
-    return `${selector}{${body}}`;
-  }
-  return `${selector} {\n${indent(body, minify)}\n}`;
+const quoteAttribute = (value: string) =>
+  `"${value.replace(/["\\]/g, "\\$&").replace(/[\n\r\f<]/g, "")}"`;
+
+const block = (selector: string, variables: Variables, minify = false) => {
+  const lines = variables.map(([name, value]) => `--${name}: ${sanitizeValue(value)};`);
+  return minify
+    ? `${selector}{${lines.join("")}}`
+    : `${selector} {\n${lines.map((line) => `  ${line}`).join("\n")}\n}`;
 };
 
-const buildColorLines = (theme: ThemeConfig) =>
-  THEME_KEYS.map((key) => `--${key}: ${serializeColor(theme[key])};`);
+const joinBlocks = (blocks: string[], minify = false) => blocks.join(minify ? "" : "\n\n");
 
-const buildTypographyLines = (typography: TypographyConfig) => [
-  `--font-sans: ${typography.fontSans};`,
-  `--font-serif: ${typography.fontSerif};`,
-  `--font-mono: ${typography.fontMono};`,
-  `--letter-spacing: ${typography.letterSpacing};`,
+const colorVariables = (theme: PartialThemeConfig): Variables =>
+  THEME_KEYS.flatMap((key) => {
+    const color = theme[key];
+    return color ? [[key, formatOklch(color)] as [string, string]] : [];
+  });
+
+const typographyVariables = (typography: TypographyConfig): Variables => [
+  ["font-sans", typography.fontSans],
+  ["font-serif", typography.fontSerif],
+  ["font-mono", typography.fontMono],
+  ["letter-spacing", typography.letterSpacing],
 ];
 
-const buildLayoutLines = (layout: LayoutConfig) => [
-  `--radius: ${layout.radius};`,
-  `--border-width: ${layout.borderWidth};`,
-  `--border-style: ${layout.borderStyle};`,
+const layoutVariables = (layout: LayoutConfig): Variables => [
+  ["radius", layout.radius],
+  ["border-width", layout.borderWidth],
+  ["border-style", layout.borderStyle],
 ];
 
-const buildShadowLines = (shadows: ShadowConfig) =>
-  SHADOW_KEYS.map((key) =>
-    key === "shadow-color"
-      ? `--shadow-color: ${serializeColor(shadows["shadow-color"])};`
-      : `--${key}: ${shadows[key]};`,
-  );
+const shadowVariables = (shadows: ShadowConfig): Variables =>
+  SHADOW_KEYS.map((key) => [
+    key,
+    key === "shadow-color" ? formatOklch(shadows[key]) : shadows[key],
+  ]);
 
-const buildThemeInlineLines = () => [
-  ...THEME_KEYS.map((key) => `--color-${key}: var(--${key});`),
-  "--font-sans: var(--font-sans);",
-  "--font-serif: var(--font-serif);",
-  "--font-mono: var(--font-mono);",
-  "--radius-sm: calc(var(--radius) - 4px);",
-  "--radius-md: calc(var(--radius) - 2px);",
-  "--radius-lg: var(--radius);",
-  "--radius-xl: calc(var(--radius) + 4px);",
-  ...SHADOW_KEYS.map((key) => `--${key}: var(--${key});`),
+const THEME_INLINE_VARIABLES: Variables = [
+  ...THEME_KEYS.map((key): [string, string] => [`color-${key}`, `var(--${key})`]),
+  ["font-sans", "var(--font-sans)"],
+  ["font-serif", "var(--font-serif)"],
+  ["font-mono", "var(--font-mono)"],
+  ["radius-sm", "calc(var(--radius) - 4px)"],
+  ["radius-md", "calc(var(--radius) - 2px)"],
+  ["radius-lg", "var(--radius)"],
+  ["radius-xl", "calc(var(--radius) + 4px)"],
+  ...SHADOW_KEYS.map((key): [string, string] => [key, `var(--${key})`]),
 ];
 
-const buildComponentLines = (override?: PartialThemeConfig) => {
-  if (!override) {
-    return [];
+/**
+ * A light override would otherwise leak into dark mode, because it is set on
+ * the component itself. Reset those tokens to the dark theme's own values.
+ */
+const resolveDarkOverride = (
+  override: ComponentThemeOverride,
+  darkTheme: ThemeConfig,
+): PartialThemeConfig => {
+  const resets: PartialThemeConfig = {};
+  for (const key of Object.keys(override.light ?? {}) as ThemeKey[]) {
+    resets[key] = darkTheme[key];
   }
-
-  return Object.entries(override).map(([key, value]) => `--${key}: ${serializeColor(value as OklchColor)};`);
+  return { ...resets, ...override.dark };
 };
 
 export const createThemeCss = (
   definition: ThemeDefinition,
   options: ExportOptions = {},
-  selectors: Record<ThemeMode, string> = DEFAULT_SELECTORS,
-) => {
-  const minify = options.minify ?? false;
+  selectors: ThemeSelectors = DEFAULT_SELECTORS,
+): string => {
+  const { minify, includeComments } = options;
   const blocks: string[] = [];
+
+  if (includeComments) {
+    const { name = "Convergence theme", version } = definition.metadata ?? {};
+    const title = [name, version].filter(Boolean).join(" ");
+    blocks.push(`/* ${title.replace(/\*\/|</g, "")} */`);
+  }
 
   blocks.push(
     block(
       selectors.light,
       [
-        ...buildColorLines(definition.themes.light),
-        ...buildTypographyLines(definition.typography),
-        ...buildLayoutLines(definition.layout),
-        ...buildShadowLines(definition.shadows),
+        ...colorVariables(definition.themes.light),
+        ...typographyVariables(definition.typography),
+        ...layoutVariables(definition.layout),
+        ...shadowVariables(definition.shadows),
       ],
       minify,
     ),
+    block(selectors.dark, colorVariables(definition.themes.dark), minify),
   );
 
-  blocks.push(block(selectors.dark, buildColorLines(definition.themes.dark), minify));
-
-  if (definition.components) {
-    for (const [componentName, override] of Object.entries(definition.components)) {
-      const attrSelector = `[data-convergence-component="${componentName}"]`;
-      if (override.light) {
-        blocks.push(block(attrSelector, buildComponentLines(override.light), minify));
-      }
-      if (override.dark) {
-        blocks.push(block(`${selectors.dark} ${attrSelector}`, buildComponentLines(override.dark), minify));
-      }
-    }
+  for (const [name, override] of Object.entries(definition.components ?? {})) {
+    const attribute = `[data-convergence-component=${quoteAttribute(name)}]`;
+    const light = colorVariables(override.light ?? {});
+    const dark = colorVariables(resolveDarkOverride(override, definition.themes.dark));
+    if (light.length > 0) blocks.push(block(attribute, light, minify));
+    if (dark.length > 0) blocks.push(block(`${selectors.dark} ${attribute}`, dark, minify));
   }
 
-  return blocks.join(minify ? "" : "\n\n");
+  return joinBlocks(blocks, minify);
 };
 
 export const cssVariablesExporter: ThemeExporter = {
   id: "css",
   label: "CSS Variables",
-  export: (definition, options = {}) => createThemeCss(definition, options),
+  export: (definition, options) => createThemeCss(definition, options),
 };
 
 export const tailwindV4Exporter: ThemeExporter = {
   id: "tailwind-v4",
   label: "Tailwind v4",
   export: (definition, options = {}) => {
-    const minify = options.minify ?? false;
-    const css = createThemeCss(definition, options);
-    const themeInline = block("@theme inline", buildThemeInlineLines(), minify).replace("@theme inline {", "@theme inline {");
-    return [css, themeInline].join(minify ? "" : "\n\n");
+    const blocks = [createThemeCss(definition, options)];
+    if (options.includeThemeInline ?? true) {
+      blocks.push(block("@theme inline", THEME_INLINE_VARIABLES, options.minify));
+    }
+    return joinBlocks(blocks, options.minify);
   },
 };
+
+const stringify = (value: unknown, options: ExportOptions = {}) =>
+  JSON.stringify(value, null, options.minify ? 0 : 2);
 
 export const jsonExporter: ThemeExporter = {
   id: "json",
   label: "Theme JSON",
-  export: (definition, options = {}) =>
-    JSON.stringify(definition, null, options.minify ? 0 : 2),
+  export: stringify,
 };
 
 export const shadcnExporter: ThemeExporter = {
   id: "shadcn",
   label: "shadcn/ui CSS Variables",
-  export: (definition, options = {}) => createThemeCss(definition, options),
+  export: (definition, options) => createThemeCss(definition, options),
+};
+
+const slugify = (value: string) =>
+  value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+/** A `registry:theme` item, installable with `npx shadcn add ./theme.json`. */
+export const shadcnRegistryExporter: ThemeExporter = {
+  id: "shadcn-registry",
+  label: "shadcn registry item",
+  export: (definition, options) => {
+    const name = definition.metadata?.name ?? "Convergence theme";
+    return stringify(
+      {
+        $schema: "https://ui.shadcn.com/schema/registry-item.json",
+        name: slugify(name) || "convergence-theme",
+        type: "registry:theme",
+        title: name,
+        ...(definition.metadata?.description && { description: definition.metadata.description }),
+        cssVars: {
+          theme: Object.fromEntries(typographyVariables(definition.typography)),
+          light: Object.fromEntries([
+            ...colorVariables(definition.themes.light),
+            ...layoutVariables(definition.layout),
+            ...shadowVariables(definition.shadows),
+          ]),
+          dark: Object.fromEntries(colorVariables(definition.themes.dark)),
+        },
+      },
+      options,
+    );
+  },
+};
+
+const dimensionToken = (value: string) => {
+  const match = value.trim().match(/^(-?[\d.]+)(px|rem)$/);
+  return match
+    ? { $type: "dimension", $value: { value: Number(match[1]), unit: match[2] } }
+    : undefined;
+};
+
+const fontToken = (value: string) => ({
+  $type: "fontFamily",
+  $value: value.split(",").map((family) => family.trim().replace(/^["']|["']$/g, "")),
+});
+
+const colorTokens = (theme: ThemeConfig) =>
+  Object.fromEntries(
+    THEME_KEYS.map((key) => {
+      const color = theme[key];
+      return [
+        key,
+        {
+          $type: "color",
+          $value: {
+            colorSpace: "oklch",
+            components: [color.l, color.c, color.h],
+            alpha: color.a ?? 1,
+            hex: convertOklchToHex(color),
+          },
+        },
+      ];
+    }),
+  );
+
+/** Design Tokens Community Group format. Shadows and component overrides are not included. */
+export const designTokensExporter: ThemeExporter = {
+  id: "design-tokens",
+  label: "Design Tokens (DTCG)",
+  export: (definition, options) =>
+    stringify(
+      {
+        color: {
+          light: colorTokens(definition.themes.light),
+          dark: colorTokens(definition.themes.dark),
+        },
+        font: {
+          sans: fontToken(definition.typography.fontSans),
+          serif: fontToken(definition.typography.fontSerif),
+          mono: fontToken(definition.typography.fontMono),
+        },
+        // Values in units the format does not support, such as em, are omitted.
+        "letter-spacing": dimensionToken(definition.typography.letterSpacing),
+        radius: dimensionToken(definition.layout.radius),
+        "border-width": dimensionToken(definition.layout.borderWidth),
+      },
+      options,
+    ),
 };
 
 export class ExportRegistry {
@@ -176,125 +280,13 @@ export class ExportRegistry {
 }
 
 export const defaultExportRegistry = new ExportRegistry([
-  cssVariablesExporter,
   tailwindV4Exporter,
-  jsonExporter,
+  cssVariablesExporter,
   shadcnExporter,
+  shadcnRegistryExporter,
+  designTokensExporter,
+  jsonExporter,
 ]);
-
-const parseVarBlock = (css: string, selector: string) => {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const regex = new RegExp(`${escaped}\\s*\\{([\\s\\S]*?)\\}`, "g");
-  const matches = Array.from(css.matchAll(regex));
-  if (matches.length === 0) {
-    return "";
-  }
-  return matches.map((match) => match[1]).join("\n");
-};
-
-const stripVarBlock = (css: string, selector: string) => {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const regex = new RegExp(`${escaped}\\s*\\{[\\s\\S]*?\\}`, "g");
-  return css.replace(regex, "");
-};
-
-const readVariables = (blockContent: string) => {
-  const entries = Array.from(blockContent.matchAll(/--([a-z0-9-]+)\s*:\s*([^;]+);/gi));
-  return new Map(entries.map((entry) => [entry[1], entry[2].trim()]));
-};
-
-const applyThemeVariables = (base: ThemeConfig, variables: Map<string, string>): ThemeConfig => {
-  const next = { ...base } as ThemeConfig;
-  for (const key of THEME_KEYS) {
-    const value = variables.get(key) ?? variables.get(`color-${key}`);
-    if (!value) {
-      continue;
-    }
-    const parsed = parseCssColor(value);
-    if (parsed) {
-      next[key] = parsed;
-    }
-  }
-  return next;
-};
-
-const applyTypographyVariables = (base: TypographyConfig, variables: Map<string, string>): TypographyConfig => ({
-  fontSans: variables.get("font-sans") ?? base.fontSans,
-  fontSerif: variables.get("font-serif") ?? base.fontSerif,
-  fontMono: variables.get("font-mono") ?? base.fontMono,
-  letterSpacing: variables.get("letter-spacing") ?? base.letterSpacing,
-});
-
-const applyLayoutVariables = (base: LayoutConfig, variables: Map<string, string>): LayoutConfig => ({
-  radius: variables.get("radius") ?? base.radius,
-  borderWidth: variables.get("border-width") ?? base.borderWidth,
-  borderStyle: variables.get("border-style") ?? base.borderStyle,
-});
-
-const applyShadowVariables = (base: ShadowConfig, variables: Map<string, string>): ShadowConfig => {
-  const next = { ...base };
-  const shadowColor = variables.get("shadow-color");
-  if (shadowColor) {
-    const parsed = parseCssColor(shadowColor);
-    if (parsed) {
-      next["shadow-color"] = { ...parsed, a: base["shadow-color"].a };
-    }
-  }
-
-  for (const key of SHADOW_KEYS) {
-    if (key === "shadow-color") {
-      continue;
-    }
-    const value = variables.get(key);
-    if (value) {
-      next[key] = value;
-    }
-  }
-  return next;
-};
-
-export const cssVariablesImporter: ThemeImporter = {
-  id: "css-variables",
-  label: "CSS Variables",
-  import: (source, options = {}) => {
-    const base = options.baseDefinition ?? DEFAULT_THEME_DEFINITION;
-    const rootBlock = parseVarBlock(source, ":root");
-    const darkBlock = parseVarBlock(source, ".dark");
-    const directSource = stripVarBlock(stripVarBlock(source, ":root"), ".dark");
-    const directVariables = readVariables(directSource);
-    const rootVariables = new Map<string, string>();
-    directVariables.forEach((value, key) => rootVariables.set(key, value));
-    readVariables(rootBlock).forEach((value, key) => rootVariables.set(key, value));
-    const darkVariables = readVariables(darkBlock);
-
-    return {
-      ...base,
-      themes: {
-        light: applyThemeVariables(base.themes.light, rootVariables),
-        dark: applyThemeVariables(base.themes.dark, darkVariables),
-      },
-      typography: applyTypographyVariables(base.typography, rootVariables),
-      layout: applyLayoutVariables(base.layout, rootVariables),
-      shadows: applyShadowVariables(base.shadows, rootVariables),
-      metadata: {
-        ...base.metadata,
-        name: base.metadata?.name ?? "Imported theme",
-      },
-    };
-  },
-};
-
-export const importThemeDefinition = (
-  source: string,
-  type: "css" | "json" = "css",
-  baseDefinition = DEFAULT_THEME_DEFINITION,
-) => {
-  if (type === "json") {
-    return assertThemeDefinition(JSON.parse(source) as ThemeDefinition);
-  }
-
-  return cssVariablesImporter.import(source, { baseDefinition });
-};
 
 export const exportThemeDefinition = (
   definition: ThemeDefinition,
@@ -306,10 +298,8 @@ export const resolveThemeForComponent = (
   definition: ThemeDefinition,
   mode: ThemeMode,
   component?: string,
-) => {
-  if (!component) {
-    return definition.themes[mode];
-  }
-
-  return mergeThemeConfig(definition.themes[mode], definition.components?.[component]?.[mode]);
-};
+): ThemeConfig =>
+  mergeThemeConfig(
+    definition.themes[mode],
+    component ? definition.components?.[component]?.[mode] : undefined,
+  );

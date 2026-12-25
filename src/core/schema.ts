@@ -13,9 +13,6 @@ import {
 } from "../types";
 import { SHADOW_KEYS, THEME_KEYS } from "./constants";
 
-const cloneIssues = (issues: ValidationIssue[]): ValidationIssue[] =>
-  issues.map((issue) => ({ ...issue }));
-
 const isFiniteNumber = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 
@@ -58,6 +55,14 @@ const validateOklchColor = (
     });
   }
 
+  if (color.a !== undefined && (!isFiniteNumber(color.a) || color.a < 0 || color.a > 1)) {
+    issues.push({
+      path: `${path}.a`,
+      message: "Alpha should be a number between 0 and 1.",
+      severity: isFiniteNumber(color.a) ? "warning" : "error",
+    });
+  }
+
   return true;
 };
 
@@ -70,22 +75,13 @@ const validateShadowColor = (
     return false;
   }
 
-  const alpha = (value as unknown as Record<string, unknown>).a;
-  if (!isFiniteNumber(alpha)) {
+  if (value.a === undefined) {
     issues.push({
       path: `${path}.a`,
       message: "Expected an alpha value between 0 and 1.",
       severity: "error",
     });
     return false;
-  }
-
-  if (alpha < 0 || alpha > 1) {
-    issues.push({
-      path: `${path}.a`,
-      message: "Alpha should be between 0 and 1.",
-      severity: "warning",
-    });
   }
 
   return true;
@@ -114,12 +110,15 @@ const validateStringRecord = (
   }
 };
 
-export const validateThemeConfig = (value: ThemeConfig): ValidationResult<ThemeConfig> => {
+export const validateThemeConfig = (
+  value: ThemeConfig,
+  path = "themes",
+): ValidationResult<ThemeConfig> => {
   const issues: ValidationIssue[] = [];
   const theme = value as unknown as Record<string, unknown>;
 
   for (const key of THEME_KEYS) {
-    validateOklchColor(theme[key], `themes.${key}`, issues);
+    validateOklchColor(theme[key], `${path}.${key}`, issues);
   }
 
   return {
@@ -139,6 +138,14 @@ const validatePartialThemeConfig = (
   }
 
   for (const [key, color] of Object.entries(value)) {
+    if (!(THEME_KEYS as string[]).includes(key)) {
+      issues.push({
+        path: `${path}.${key}`,
+        message: "Unknown theme token. It will not be exported.",
+        severity: "warning",
+      });
+      continue;
+    }
     validateOklchColor(color, `${path}.${key}`, issues);
   }
 };
@@ -204,27 +211,13 @@ export const validateThemeDefinition = (
   if (!value.themes || typeof value.themes !== "object") {
     issues.push({ path: "themes", message: "Expected light and dark theme objects.", severity: "error" });
   } else {
-    const themes = value.themes as unknown as Record<string, ThemeConfig>;
-    if (!themes.light) {
-      issues.push({ path: "themes.light", message: "Expected a light theme object.", severity: "error" });
-    } else {
-      validateThemeConfig(themes.light).issues.forEach((issue) =>
-        issues.push({
-          ...issue,
-          path: issue.path.replace("themes.", "themes.light."),
-        }),
-      );
-    }
-
-    if (!themes.dark) {
-      issues.push({ path: "themes.dark", message: "Expected a dark theme object.", severity: "error" });
-    } else {
-      validateThemeConfig(themes.dark).issues.forEach((issue) =>
-        issues.push({
-          ...issue,
-          path: issue.path.replace("themes.", "themes.dark."),
-        }),
-      );
+    for (const mode of ["light", "dark"] as const) {
+      const path = `themes.${mode}`;
+      if (value.themes[mode]) {
+        issues.push(...validateThemeConfig(value.themes[mode], path).issues);
+      } else {
+        issues.push({ path, message: `Expected a ${mode} theme object.`, severity: "error" });
+      }
     }
   }
 
@@ -234,22 +227,25 @@ export const validateThemeDefinition = (
 
   if (value.components) {
     for (const [componentName, override] of Object.entries(value.components)) {
-      validatePartialThemeConfig(override.light, `components.${componentName}.light`, issues);
-      validatePartialThemeConfig(override.dark, `components.${componentName}.dark`, issues);
+      validatePartialThemeConfig(override?.light, `components.${componentName}.light`, issues);
+      validatePartialThemeConfig(override?.dark, `components.${componentName}.dark`, issues);
     }
   }
 
   return {
     valid: issues.every((issue) => issue.severity !== "error"),
     value,
-    issues: cloneIssues(issues),
+    issues,
   };
 };
 
 export const assertThemeDefinition = (value: ThemeDefinition): ThemeDefinition => {
   const result = validateThemeDefinition(value);
   if (!result.valid) {
-    const errorMessage = result.issues.map((issue) => `${issue.path}: ${issue.message}`).join("\n");
+    const errorMessage = result.issues
+      .filter((issue) => issue.severity === "error")
+      .map((issue) => `${issue.path}: ${issue.message}`)
+      .join("\n");
     throw new Error(`Invalid Convergence theme definition.\n${errorMessage}`);
   }
   return value;

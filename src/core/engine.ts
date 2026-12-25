@@ -11,55 +11,60 @@ import {
   ThemeDefinition,
   ThemeKey,
   ThemeMode,
+  ThemeSelectors,
   TypographyConfig,
 } from "../types";
 import { DEFAULT_THEME_DEFINITION } from "../defaults";
+import { clone } from "../utils/clone";
+import { readDocumentVariables, upsertStyleElement } from "./dom";
 import {
+  DEFAULT_SELECTORS,
   createThemeCss,
-  defaultExportRegistry,
   exportThemeDefinition,
-  importThemeDefinition,
   resolveThemeForComponent,
 } from "./exporters";
-import { assertThemeDefinition, mergeThemeConfig, validateThemeDefinition } from "./schema";
-import { parseCssColor } from "../utils/color";
+import {
+  ImportFormat,
+  applyLayoutVariables,
+  applyShadowVariables,
+  applyThemeVariables,
+  applyTypographyVariables,
+  importThemeDefinition,
+} from "./importers";
+import { assertThemeDefinition, mergeThemeConfig } from "./schema";
 
 const DEFAULT_STYLE_ID = "convergence-theme-runtime";
 
 type NormalizedEngineOptions = {
   autoApply: boolean;
   strictValidation: boolean;
-  selectors: Record<ThemeMode, string>;
+  selectors: ThemeSelectors;
 };
 
-const cloneDefinition = (definition: ThemeDefinition): ThemeDefinition =>
-  JSON.parse(JSON.stringify(definition)) as ThemeDefinition;
+export type ThemeListener = (definition: ThemeDefinition) => void;
 
 const normalizeDefinition = (input: ThemeDefinition | ThemeConfig): ThemeDefinition => {
   if ("themes" in input) {
-    return cloneDefinition(input);
+    return clone(input);
   }
 
-  return {
-    ...cloneDefinition(DEFAULT_THEME_DEFINITION),
-    themes: {
-      light: input,
-      dark: cloneDefinition(DEFAULT_THEME_DEFINITION).themes.dark,
-    },
-  };
+  const definition = clone(DEFAULT_THEME_DEFINITION);
+  definition.themes.light = clone(input);
+  return definition;
 };
 
 export class ConvergenceEngine {
   private definition: ThemeDefinition;
   private readonly options: NormalizedEngineOptions;
+  private readonly listeners = new Set<ThemeListener>();
 
   constructor(initialDefinition: ThemeDefinition | ThemeConfig, options: EngineOptions = {}) {
     this.options = {
       autoApply: options.autoApply ?? true,
       strictValidation: options.strictValidation ?? false,
       selectors: {
-        light: options.selectors?.light ?? ":root",
-        dark: options.selectors?.dark ?? ".dark",
+        light: options.selectors?.light ?? DEFAULT_SELECTORS.light,
+        dark: options.selectors?.dark ?? DEFAULT_SELECTORS.dark,
       },
     };
 
@@ -72,31 +77,38 @@ export class ConvergenceEngine {
   }
 
   private validate(definition: ThemeDefinition) {
-    const result = validateThemeDefinition(definition);
-    if (!result.valid && this.options.strictValidation) {
+    if (this.options.strictValidation) {
       assertThemeDefinition(definition);
     }
-    return result;
   }
 
   private update(nextDefinition: ThemeDefinition) {
     this.validate(nextDefinition);
-    this.definition = cloneDefinition(nextDefinition);
+    this.definition = clone(nextDefinition);
     if (this.options.autoApply) {
       this.applyDefinition();
     }
+    this.listeners.forEach((listener) => listener(this.getDefinition()));
+  }
+
+  /** Calls `listener` after every change. Returns a function that stops it. */
+  public subscribe(listener: ThemeListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
   }
 
   public getDefinition(): ThemeDefinition {
-    return cloneDefinition(this.definition);
+    return clone(this.definition);
   }
 
   public getConfig(mode: ThemeMode = "light"): ThemeConfig {
-    return cloneDefinition(this.definition).themes[mode];
+    return clone(this.definition.themes[mode]);
   }
 
   public getResolvedTheme(mode: ThemeMode = "light", component?: string): ThemeConfig {
-    return resolveThemeForComponent(this.definition, mode, component);
+    return clone(resolveThemeForComponent(this.definition, mode, component));
   }
 
   public setDefinition(nextDefinition: ThemeDefinition) {
@@ -192,6 +204,18 @@ export class ConvergenceEngine {
     });
   }
 
+  /** Removes one token from a component override so it follows the theme again. */
+  public clearComponentToken(component: string, mode: ThemeMode, key: ThemeKey) {
+    const override = this.definition.components?.[component]?.[mode];
+    if (!override?.[key]) {
+      return;
+    }
+
+    const next = this.getDefinition();
+    delete next.components?.[component]?.[mode]?.[key];
+    this.update(next);
+  }
+
   public clearComponentOverride(component: string, mode?: ThemeMode) {
     if (!this.definition.components?.[component]) {
       return;
@@ -222,9 +246,8 @@ export class ConvergenceEngine {
     this.options.autoApply = enabled;
   }
 
-  public import(source: string, type: "css" | "json" = "css") {
-    const nextDefinition = importThemeDefinition(source, type, this.definition);
-    this.update(nextDefinition);
+  public import(source: string, type: ImportFormat = "css") {
+    this.update(importThemeDefinition(source, type, this.definition, this.options.selectors));
     return this.getDefinition();
   }
 
@@ -232,80 +255,32 @@ export class ConvergenceEngine {
     return createThemeCss(this.definition, options, this.options.selectors);
   }
 
+  /** Writes the theme to a `<style>` element. Does nothing on the server. */
   public applyDefinition() {
-    if (typeof document === "undefined") {
-      return;
+    if (typeof document !== "undefined") {
+      upsertStyleElement(DEFAULT_STYLE_ID, this.generateCss());
     }
-
-    const styleId = DEFAULT_STYLE_ID;
-    let styleEl = document.getElementById(styleId) as HTMLStyleElement | null;
-    if (!styleEl) {
-      styleEl = document.createElement("style");
-      styleEl.id = styleId;
-      document.head.appendChild(styleEl);
-    }
-
-    styleEl.innerHTML = this.generateCss();
   }
 
+  /** Adopts the light and dark theme variables already defined on the page. */
   public syncDefinitionFromDom(): ThemeDefinition {
     if (typeof document === "undefined") {
       return this.getDefinition();
     }
 
-    const computed = getComputedStyle(document.documentElement);
-    const next = this.getDefinition();
-
-    for (const [key, value] of Object.entries(next.themes.light) as [ThemeKey, OklchColor][]) {
-      const cssValue = computed.getPropertyValue(`--${key}`);
-      const parsed = parseCssColor(cssValue);
-      if (parsed) {
-        next.themes.light[key] = parsed;
-      } else {
-        next.themes.light[key] = value;
-      }
-    }
-
-    const typography = {
-      fontSans: computed.getPropertyValue("--font-sans").trim() || next.typography.fontSans,
-      fontSerif: computed.getPropertyValue("--font-serif").trim() || next.typography.fontSerif,
-      fontMono: computed.getPropertyValue("--font-mono").trim() || next.typography.fontMono,
-      letterSpacing:
-        computed.getPropertyValue("--letter-spacing").trim() || next.typography.letterSpacing,
-    };
-
-    const layout = {
-      radius: computed.getPropertyValue("--radius").trim() || next.layout.radius,
-      borderWidth: computed.getPropertyValue("--border-width").trim() || next.layout.borderWidth,
-      borderStyle: computed.getPropertyValue("--border-style").trim() || next.layout.borderStyle,
-    };
-
-    const shadows: ShadowConfig = { ...next.shadows };
-    for (const key of Object.keys(shadows) as ShadowKey[]) {
-      const cssValue = computed.getPropertyValue(`--${key}`).trim();
-      if (!cssValue) {
-        continue;
-      }
-      if (key === "shadow-color") {
-        const parsed = parseCssColor(cssValue);
-        if (parsed) {
-          shadows[key] = { ...parsed, a: next.shadows["shadow-color"].a };
-        }
-      } else {
-        const shadowKey = key as Exclude<ShadowKey, "shadow-color">;
-        shadows[shadowKey] = cssValue;
-      }
-    }
-
-    const synced = {
-      ...next,
-      typography,
-      layout,
-      shadows,
-    };
-
-    this.update(synced);
-    return synced;
+    const { light, dark } = readDocumentVariables(this.options.selectors.dark);
+    const { themes, typography, layout, shadows } = this.definition;
+    this.update({
+      ...this.definition,
+      themes: {
+        light: applyThemeVariables(themes.light, light),
+        dark: applyThemeVariables(themes.dark, dark),
+      },
+      typography: applyTypographyVariables(typography, light),
+      layout: applyLayoutVariables(layout, light),
+      shadows: applyShadowVariables(shadows, light),
+    });
+    return this.getDefinition();
   }
 
   public syncFromDom(): ThemeConfig {
