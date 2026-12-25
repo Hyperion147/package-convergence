@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRootModeController } from "../../core/dom";
 import { ConvergenceEngine } from "../../core/engine";
-import { DEFAULT_SELECTORS } from "../../core/exporters";
 import { ThemeConfig, ThemeDefinition, ThemeMode, ThemeSelectors } from "../../types";
 
 const HISTORY_LIMIT = 40;
@@ -14,14 +13,17 @@ interface History {
 }
 
 export interface ThemeEditorOptions {
+  /** Shared engine. When set, `initialTheme` and `selectors` are not used. */
+  engine?: ConvergenceEngine;
   initialTheme: ThemeDefinition | ThemeConfig;
   selectors?: Partial<ThemeSelectors>;
   syncStart: boolean;
   onChange?: (definition: ThemeDefinition) => void;
 }
 
-/** Owns the engine, undo history and the light/dark mode being edited. */
+/** Owns the undo history and the light/dark mode being edited. */
 export const useThemeEditor = ({
+  engine: sharedEngine,
   initialTheme,
   selectors,
   syncStart,
@@ -29,7 +31,7 @@ export const useThemeEditor = ({
 }: ThemeEditorOptions) => {
   // Initial values are read once, so inline objects do not reset the editor.
   const [engine] = useState(
-    () => new ConvergenceEngine(initialTheme, { autoApply: false, selectors }),
+    () => sharedEngine ?? new ConvergenceEngine(initialTheme, { autoApply: false, selectors }),
   );
   const [history, setHistory] = useState<History>(() => ({
     past: [],
@@ -37,24 +39,65 @@ export const useThemeEditor = ({
     future: [],
   }));
   const [mode, setMode] = useState<ThemeMode>("light");
+  const current = useRef(history.present);
   const lastChange = useRef({ tag: "", time: 0 });
+  const ignoreEngineEvents = useRef(false);
   const onChangeRef = useRef(onChange);
 
-  const darkSelector = selectors?.dark ?? DEFAULT_SELECTORS.dark;
-  const modeController = useMemo(() => createRootModeController(darkSelector), [darkSelector]);
+  const modeController = useMemo(
+    () => createRootModeController(engine.getSelectors().dark),
+    [engine],
+  );
 
   useEffect(() => {
     onChangeRef.current = onChange;
   }, [onChange]);
 
-  useEffect(() => {
-    if (syncStart) {
-      engine.syncDefinitionFromDom();
+  /** Runs engine calls that this hook records itself. */
+  const withoutEvents = useCallback((run: () => void) => {
+    ignoreEngineEvents.current = true;
+    try {
+      run();
+    } finally {
+      ignoreEngineEvents.current = false;
     }
+  }, []);
+
+  /** Adds an undo step, unless the edit continues the previous one. */
+  const record = useCallback((present: ThemeDefinition, tag = "") => {
+    const now = Date.now();
+    const last = lastChange.current;
+    const merge = tag !== "" && last.tag === tag && now - last.time < MERGE_WINDOW_MS;
+    const before = current.current;
+    lastChange.current = { tag, time: now };
+    current.current = present;
+
+    setHistory(({ past }) => ({
+      past: merge ? past : [...past, before].slice(-HISTORY_LIMIT),
+      present,
+      future: [],
+    }));
+    onChangeRef.current?.(present);
+  }, []);
+
+  useEffect(() => {
+    withoutEvents(() => {
+      if (syncStart) engine.syncDefinitionFromDom();
+    });
     engine.setAutoApply(true);
     engine.applyDefinition();
-    setHistory((current) => ({ ...current, present: engine.getDefinition() }));
-  }, [engine, syncStart]);
+    current.current = engine.getDefinition();
+    setHistory((previous) => ({ ...previous, present: current.current }));
+  }, [engine, syncStart, withoutEvents]);
+
+  // Pick up changes the host app makes through a shared engine.
+  useEffect(
+    () =>
+      engine.subscribe((definition) => {
+        if (!ignoreEngineEvents.current) record(definition);
+      }),
+    [engine, record],
+  );
 
   // Follow the page's own theme switch.
   useEffect(() => {
@@ -78,29 +121,17 @@ export const useThemeEditor = ({
    * such as dragging a color picker, share one undo step.
    */
   const change = useCallback(
-    (edit: (engine: ConvergenceEngine) => void, tag = "") => {
-      const before = engine.getDefinition();
-      edit(engine);
-      const present = engine.getDefinition();
-
-      const now = Date.now();
-      const last = lastChange.current;
-      const merge = tag !== "" && last.tag === tag && now - last.time < MERGE_WINDOW_MS;
-      lastChange.current = { tag, time: now };
-
-      setHistory(({ past }) => ({
-        past: merge ? past : [...past, before].slice(-HISTORY_LIMIT),
-        present,
-        future: [],
-      }));
-      onChangeRef.current?.(present);
+    (edit: (engine: ConvergenceEngine) => void, tag?: string) => {
+      withoutEvents(() => edit(engine));
+      record(engine.getDefinition(), tag);
     },
-    [engine],
+    [engine, record, withoutEvents],
   );
 
   const restore = (next: History) => {
     lastChange.current = { tag: "", time: 0 };
-    engine.setDefinition(next.present);
+    withoutEvents(() => engine.setDefinition(next.present));
+    current.current = next.present;
     setHistory(next);
     onChangeRef.current?.(engine.getDefinition());
   };

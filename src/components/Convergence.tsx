@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { scoreThemeAccessibility } from "../core/accessibility";
+import { ConvergenceEngine } from "../core/engine";
 import { DEFAULT_THEME_DEFINITION } from "../defaults";
 import { ThemeConfig, ThemeDefinition, ThemeSelectors } from "../types";
 import { ConvergenceMark } from "./ConvergenceMark";
@@ -23,6 +24,11 @@ import { useThemeEditor } from "./editor/useThemeEditor";
 import { Button } from "./ui/primitives";
 
 export interface ConvergenceProps {
+  /**
+   * Share an engine with your app, so changes made on either side show up on
+   * both. Replaces `initialDefinition`, `initialConfig`, and `selectors`. Read once.
+   */
+  engine?: ConvergenceEngine;
   /** Starting light theme. Ignored when `initialDefinition` is set. Read once. */
   initialConfig?: ThemeConfig;
   /** Starting theme. Read once, on mount. */
@@ -45,6 +51,7 @@ export interface ConvergenceProps {
 }
 
 export function Convergence({
+  engine,
   initialConfig,
   initialDefinition,
   className,
@@ -57,6 +64,7 @@ export function Convergence({
   loadFonts = true,
 }: ConvergenceProps) {
   const editor = useThemeEditor({
+    engine,
     initialTheme: initialDefinition ?? initialConfig ?? DEFAULT_THEME_DEFINITION,
     selectors,
     syncStart,

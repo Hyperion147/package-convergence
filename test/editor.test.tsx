@@ -2,7 +2,7 @@
 import { StrictMode } from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Convergence, ConvergenceProps, DEFAULT_THEME_DEFINITION as BASE, THEME_PRESETS } from "../src";
+import { Convergence, ConvergenceEngine, ConvergenceProps, DEFAULT_THEME_DEFINITION as BASE, THEME_PRESETS } from "../src";
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const click = (name: string | RegExp) => fireEvent.click(button(name));
@@ -171,6 +171,19 @@ describe("Convergence", () => {
     await act(async () => click("Copy"));
     expect(button("Copy failed")).toBeTruthy();
     vi.unstubAllGlobals();
+  });
+
+  it("records changes made through a shared engine", () => {
+    const engine = new ConvergenceEngine(BASE, { autoApply: false });
+    const onChange = vi.fn();
+    open({ engine, onChange });
+    expect(button("Undo")).toHaveProperty("disabled", true);
+    act(() => engine.setLayout({ radius: "3rem" }));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(runtimeCss()).toContain("--radius: 3rem;");
+    click("Undo");
+    expect(engine.getDefinition().layout).toEqual(BASE.layout);
+    expect(button("Undo")).toHaveProperty("disabled", true);
   });
 
   it("can leave host styles alone", () => {

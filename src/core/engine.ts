@@ -99,6 +99,10 @@ export class ConvergenceEngine {
     };
   }
 
+  public getSelectors(): ThemeSelectors {
+    return { ...this.options.selectors };
+  }
+
   public getDefinition(): ThemeDefinition {
     return clone(this.definition);
   }

@@ -52,7 +52,21 @@ On mount, the editor adopts the light and dark variables already on the page. It
 | `side` | `"right"` | Side of the screen for the button and panel. |
 | `bridgeStyles` | `true` | Make host fonts, borders, and radii follow the tokens, using `!important` rules. |
 | `loadFonts` | `true` | Load the selected fonts from Google Fonts. |
+| `engine` | none | Share a `ConvergenceEngine` with your app. Replaces `initialDefinition`, `initialConfig`, and `selectors`. |
 | `className` | none | Class for the button and the panel overlay. |
+
+To change the theme from your own UI, share an engine:
+
+```tsx
+"use client";
+
+const engine = new ConvergenceEngine(DEFAULT_THEME_DEFINITION, { autoApply: false });
+
+<Convergence engine={engine} />
+<button onClick={() => engine.setLayout({ radius: "0" })}>Square corners</button>
+```
+
+Changes made this way update the page and can be undone in the editor.
 
 Shortcuts while open: `Esc` closes, `Ctrl/Cmd+Z` undoes, `Ctrl/Cmd+Shift+Z` redoes.
 
