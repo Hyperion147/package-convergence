@@ -1,6 +1,7 @@
 // Everything here runs without a browser, so it is safe in React Server Components.
 export * from "../types";
 export * from "../defaults";
+export * from "../presets";
 export * from "../utils/color";
 export * from "./constants";
 export * from "./schema";

@@ -10,7 +10,8 @@ import {
 const shadowColor = (l: number, c: number, h: number, a: number) =>
   `oklch(${l.toFixed(2)} ${c.toFixed(2)} ${h.toFixed(2)} / ${a})`;
 
-const neutralDarkShadows = (sc: ShadowColor): ShadowConfig => ({
+/** Builds the shadow scale from one tint. */
+export const createShadows = (sc: ShadowColor): ShadowConfig => ({
   "shadow-color": sc,
   "shadow-2xs": `0 1px 3px 0px ${shadowColor(sc.l, sc.c, sc.h, 0.05)}`,
   "shadow-xs": `0 1px 3px 0px ${shadowColor(sc.l, sc.c, sc.h, 0.05)}`,
@@ -101,19 +102,19 @@ export const COLD_THEME: ThemeConfig = {
   "popover-foreground": { l: 0.9048, c: 0.0479, h: 218.1013 },
   primary: { l: 0.6114, c: 0.1125, h: 249.1011 },
   "primary-foreground": { l: 0.18, c: 0.04, h: 258 },
-  secondary: { l: 0.4235, c: 0.1184, h: 256.5936 },
+  secondary: { l: 0.35, c: 0.1, h: 258 },
   "secondary-foreground": { l: 0.9048, c: 0.0479, h: 218.1013 },
-  muted: { l: 0.4235, c: 0.1184, h: 256.5936 },
+  muted: { l: 0.36, c: 0.095, h: 258 },
   "muted-foreground": { l: 0.92, c: 0.03, h: 220 },
-  accent: { l: 0.6114, c: 0.1125, h: 249.1011 },
+  accent: { l: 0.82, c: 0.08, h: 215 },
   "accent-foreground": { l: 0.18, c: 0.04, h: 258 },
   destructive: { l: 0.3, c: 0.1, h: 25 },
   "destructive-foreground": { l: 0.98, c: 0, h: 0 },
-  border: { l: 0.4235, c: 0.1184, h: 256.5936 },
-  input: { l: 0.4235, c: 0.1184, h: 256.5936 },
+  border: { l: 0.52, c: 0.11, h: 254 },
+  input: { l: 0.52, c: 0.11, h: 254 },
   ring: { l: 0.6114, c: 0.1125, h: 249.1011 },
   "chart-1": { l: 0.6114, c: 0.1125, h: 249.1011 },
-  "chart-2": { l: 0.4235, c: 0.1184, h: 256.5936 },
+  "chart-2": { l: 0.76, c: 0.11, h: 200 },
   "chart-3": { l: 0.9048, c: 0.0479, h: 218.1013 },
   "chart-4": { l: 0.7, c: 0.15, h: 80 },
   "chart-5": { l: 0.55, c: 0.15, h: 320 },
@@ -136,11 +137,11 @@ export const WARM_THEME: ThemeConfig = {
   "popover-foreground": { l: 0.4908, c: 0.1324, h: 23.3148 },
   primary: { l: 0.6091, c: 0.1612, h: 23.1514 },
   "primary-foreground": { l: 0.12, c: 0.05, h: 24 },
-  secondary: { l: 0.708, c: 0.1373, h: 21.127 },
+  secondary: { l: 0.83, c: 0.085, h: 35 },
   "secondary-foreground": { l: 0.22, c: 0.08, h: 24 },
-  muted: { l: 0.708, c: 0.1373, h: 21.127 },
+  muted: { l: 0.79, c: 0.1, h: 28 },
   "muted-foreground": { l: 0.22, c: 0.08, h: 24 },
-  accent: { l: 0.708, c: 0.1373, h: 21.127 },
+  accent: { l: 0.88, c: 0.075, h: 60 },
   "accent-foreground": { l: 0.22, c: 0.08, h: 24 },
   destructive: { l: 0.4908, c: 0.1324, h: 23.3148 },
   "destructive-foreground": { l: 0.9479, c: 0.0381, h: 69.8797 },
@@ -148,7 +149,7 @@ export const WARM_THEME: ThemeConfig = {
   input: { l: 0.6091, c: 0.1612, h: 23.1514 },
   ring: { l: 0.4908, c: 0.1324, h: 23.3148 },
   "chart-1": { l: 0.6091, c: 0.1612, h: 23.1514 },
-  "chart-2": { l: 0.708, c: 0.1373, h: 21.127 },
+  "chart-2": { l: 0.86, c: 0.11, h: 80 },
   "chart-3": { l: 0.4908, c: 0.1324, h: 23.3148 },
   "chart-4": { l: 0.8, c: 0.1, h: 50 },
   "chart-5": { l: 0.6, c: 0.1, h: 10 },
@@ -197,11 +198,11 @@ export const VERDANT_THEME: ThemeConfig = {
   "sidebar-ring": { l: 0.56, c: 0.11, h: 152 },
 };
 
-export const LIGHT_SHADOWS = neutralDarkShadows({ l: 0, c: 0, h: 0, a: 1 });
-export const DARK_SHADOWS = neutralDarkShadows({ l: 0, c: 0, h: 0, a: 1 });
-export const COLD_SHADOWS = neutralDarkShadows({ l: 0.2, c: 0.08, h: 260, a: 1 });
-export const WARM_SHADOWS = neutralDarkShadows({ l: 0.3, c: 0.1, h: 30, a: 1 });
-export const VERDANT_SHADOWS = neutralDarkShadows({ l: 0.24, c: 0.06, h: 152, a: 1 });
+export const LIGHT_SHADOWS = createShadows({ l: 0, c: 0, h: 0, a: 1 });
+export const DARK_SHADOWS = createShadows({ l: 0, c: 0, h: 0, a: 1 });
+export const COLD_SHADOWS = createShadows({ l: 0.2, c: 0.08, h: 260, a: 1 });
+export const WARM_SHADOWS = createShadows({ l: 0.3, c: 0.1, h: 30, a: 1 });
+export const VERDANT_SHADOWS = createShadows({ l: 0.24, c: 0.06, h: 152, a: 1 });
 
 export const DEFAULT_TYPOGRAPHY: TypographyConfig = {
   fontSans: "Inter, sans-serif",
