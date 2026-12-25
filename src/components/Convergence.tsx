@@ -197,6 +197,7 @@ export function Convergence({
           outline: "none",
           backgroundColor: "#08090a",
           color: "#f4f4f5",
+          textAlign: "left",
           [isRight ? "borderLeft" : "borderRight"]: "1px solid rgba(255,255,255,0.08)",
           boxShadow: `${isRight ? "-24px" : "24px"} 0 64px rgba(0,0,0,0.36)`,
         }}
